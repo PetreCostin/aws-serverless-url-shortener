@@ -1,0 +1,54 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  id-token: write # needed for OIDC: no AWS keys are stored in GitHub
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Synthesize CloudFormation (bundles the Lambdas)
+        run: npx cdk synth --quiet
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency: deploy-prod
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Get short-lived AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'eu-central-1' }}
+      - name: Deploy
+        run: npx cdk deploy --require-approval never -c stage=prod --outputs-file outputs.json
+      - name: Smoke test the live API
+        run: |
+          API=$(jq -r '.["UrlShortener-prod"].ApiUrl' outputs.json)
+          CODE=$(curl -fsS -X POST "$API/links" -H 'content-type: application/json' \
+            -d '{"url":"https://github.com/PetreCostin","ttlDays":1}' | jq -r .code)
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$API/$CODE")" = "302"
+          echo "Deployed and verified: $API"

@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+coverage/
+.next/
+out/
+cdk.out/
+*.db
+*.db-*
+*.log
+.env
+.env.local
+.DS_Store
+.idea/
+.vscode/
+*.tsbuildinfo
+outputs.json
